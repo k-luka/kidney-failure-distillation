@@ -1,0 +1,100 @@
+# Defaults for evaluate/eval_kfre.py. Override any of them on the command line
+# as `key=value`; an unknown key is an error, not a silent no-op.
+
+outdir: output
+
+# WHICH POPULATION the arms are fitted on.
+#
+#   imaged  data/labels.csv -- the imaged cohort, split by its own frozen
+#           image_split. Roughly 156 KFRE-computable patients.
+#   refit   compiled/structured_<window>d/KFRE_refit.csv -- every non-imaged
+#           patient with a G3+ anchor, split 70/30 here. This is what the
+#           refit arms exist for; four to eight coefficients cannot honestly
+#           be fitted on 79 patients.
+#
+# source=refit also scores the fitted model on the imaged cohort as a third
+# row set. Those patients are excluded from fitting, so that row is a genuine
+# transfer result rather than a rehearsal.
+source: imaged
+site: both              # uf | iu | both -- source=refit only
+
+# Which covariate window to fit on. Resolved through `data.structured_builds`
+# in base_config, which is the single place that says which compiled build is
+# current -- so switching to the 90-day sensitivity run is `refit_window=90`
+# rather than a path edit, and neither window can drift to a stale directory
+# on its own.
+#
+# `compiled/structured_365d` and `compiled/structured_reextract_365d` both
+# exist, both are 365-day, and their schemas are identical, but the first is
+# the pre-re-extraction build. A derived path read the stale one with nothing
+# looking wrong, which is why this is a lookup and not a string.
+refit_window: 365
+
+# A literal path, relative to the data root, that overrides refit_window.
+# For deliberately reading a superseded build -- deliberate being the whole
+# difference from the accident above. Empty means "use refit_window".
+refit_table: ""
+
+# Drop patients with a KDIGO-B AKI on or before their own index date -- the G3
+# anchor for a non-imaged patient, the BIOPSY for an imaged one. A cohort
+# sensitivity analysis, not the default.
+#
+# It exists so the comparator can be read on the same rows as the models: the
+# teacher and student were rerun AKI-free on 2026-08-11, and a KFRE fitted on
+# the full cohort is not a comparison to those. The rule is not restated here
+# -- `aki_excluded_ids` calls the same `history.aki_before_anchor` the cohort
+# builds use, because two implementations of "pre-index AKI" would not stay in
+# agreement.
+#
+# Costs one pass over encounters_all (19.8M rows) to read the flag, which is
+# not in KFRE_refit. Write it to its own `outdir`; the row sets differ, so the
+# predictions are not comparable to a full-cohort run file by file.
+exclude_aki: false
+
+# The internal split, source=refit only. Stratified within site on event.
+val_fraction: 0.3
+split_seed: 42
+
+# The Cox refit. `ridge: cv` chooses the penalty per arm by k-fold
+# cross-validation inside the development split, decided 2026-08-09. The
+# validation split is never touched by the search.
+#
+# A number pins it instead, which is what a sensitivity run wants. The old
+# committed value was 1.0, chosen when the refit had ~50 usable training rows;
+# at thousands of rows it shrinks real coefficients hard enough to make the
+# refit arms look worse than they are, so it is no longer a safe default.
+#
+# REVISED 2026-08-09. Folds are scored by the HELD-OUT PARTIAL
+# LIKELIHOOD, not by C-index. C is scale-free, so it cannot see a penalty that
+# shrinks every prediction toward the mean by a common factor -- which is
+# exactly what the three fits that chose 1.0 in the 3.8 sweep did, coming back
+# with calibration slopes near 2.1.
+ridge: cv
+ridge_grid: [0.0001, 0.001, 0.01, 0.1, 1.0, 10.0]
+ridge_folds: 5
+seed: 42
+
+steps: 500
+lr: 0.1
+
+# ---- one row set ----------------------------------------------------------
+#
+# source=imaged only. OFF SINCE 2026-08-13 -- see configs/student for
+# the whole argument. The reference row still sits on the same patients as the
+# arms it is a reference for; what changed is that those arms no longer include
+# morphometry, so the shared set is the full imaged validation split rather
+# than its morphometry-carrying subset. Nothing is fitted on the imaged cohort,
+# so this changes only what is reported and what the figures read. The refit
+# path is untouched: cohort A has no morphometry to bind.
+common_rows: false
+
+# ---- the G3a+ sensitivity cohort ------------------------------------------
+#
+# source=imaged only, and applied BEFORE common_rows for the same reason the
+# AKI exclusion is. Nothing is fitted under source=imaged, so this changes only
+# what the published equation is scored on -- but the arms this row is the
+# reference for are refitted on the restricted development split, and a
+# reference standing on a wider cohort than the arms beside it is exactly the
+# confound the restriction exists to remove. It lands on a held-out set where
+# every biopsy is KFRE-computable. See configs/image/config.yaml.
+g3_only: false

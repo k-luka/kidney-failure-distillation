@@ -1,0 +1,147 @@
+# Defaults for evaluate/eval_student.py -- step 4.5 part 2, scalar distillation.
+# Override any of them as `key=value`; an unknown key is an error.
+
+outdir: output
+
+# ---- the teacher ----------------------------------------------------------
+#
+# A checkpoint written by `eval-teacher save_to=...`, and the IMAGED history
+# build to apply it to. The imaged build is anchored at the BIOPSY date, not
+# the G3 anchor -- see history.imaged_cohort. `teacher_targets` refuses a
+# non-imaged build outright, because those are the rows the teacher trained on
+# and scoring them would make the distillation target in-sample.
+teacher: null
+imaged_history: null
+window: 365
+
+# ---- the blend ------------------------------------------------------------
+#
+# loss = alpha * outcome + (1 - alpha) * distillation.
+#
+# alpha=0 is pure distillation, alpha=1 reproduces 4.4's direct-supervision arm
+# exactly. The default keeps a minority weight on the outcome: the teacher is
+# the richer target but it is also a MODEL, and a student trained to match it
+# with no reference to what actually happened inherits its mistakes with no
+# correction available. Both endpoints are worth running.
+alpha: 0.3
+
+# ---- the student ----------------------------------------------------------
+#
+# Identical to 4.4's ABMIL arm, deliberately: the comparison is about the
+# TARGET, not the architecture, so anything else changing here would confound
+# the one thing the step is meant to measure.
+tile_dim: 1536
+width: 64
+dropout: 0.25
+
+# Depth of the hazard head that turns the pooled embedding into ten bin
+# hazards. 1 is `Linear(64, 10)`, which is what every arm in the paper was
+# fitted with; 2 inserts `Linear(64, 64)` and a ReLU in front of it.
+#
+# ONE OFF, 2026-08-13: does the head have enough capacity? It defaults
+# to 1 so that running any stage without asking reproduces the published rows.
+# Run the experiment as `head_depth=2 outdir=... save_to=...`, into a directory
+# of its own -- the arm names do not change with depth, so a depth-2 run
+# sharing `output/` would overwrite the baseline it is meant to be read
+# against.
+head_depth: 1
+lr: 0.0003
+weight_decay: 0.01
+batch_size: 8
+eval_batch: 8
+epochs: 60
+inner_fraction: 0.2
+patience: 12
+min_delta: 0.0001
+
+#
+# TEN SEEDS as of 2026-08-12, and THE SAME TEN configs/naive and configs/image
+# carry. The count, and why it does not vary by representation, is argued in
+# configs/naive/config.yaml. Short version: the fit sds that used to justify a
+# split -- 0.068 for morphometry against 0.010 and 0.014 for the tissue arms --
+# were each read off three draws, and at two degrees of freedom their intervals
+# overlap. Ten is where an sd stops being a guess.
+seeds: "101,202,303,404,505,606,707,808,909,1010"
+
+# Tiles per bag. Every batch is padded to EXACTLY this, so the jitted step
+# compiles once instead of once per distinct bag width -- see fixed_batch.
+max_tiles: 512
+
+# ---- arm 3: embedding alignment -------------------------------------------
+#
+# beta weights (1 - cosine) between the student's projected embedding and the
+# teacher's pooled vector. ADDED to the scalar objective, never replacing it:
+# the scalar arm is the one the paper reports, and arm 3 should be able to
+# improve on it without being able to lose it.
+#
+# This is gated behind the scalar version working, because
+# "contrastive embedding alignment is strictly more machinery with more failure
+# modes at n=166". Off by default for that reason.
+align: false
+beta: 0.5
+
+# ---- which image representation ------------------------------------------
+#
+# tiles  GigaPath tile embeddings, gated attention over tiles (4.4's arm)
+# wsi    GigaPath SLIDE embeddings, attention over a biopsy's slide vectors
+#
+# The WSI arm exists because the slide encoder has already aggregated every
+# tile, so the 512-tile cap -- which truncates 84% of biopsies -- does not
+# apply. It also answers whether distillation's benefit is specific to tiles
+# or transfers to any image representation. Same training loop either way.
+representation: tiles
+slide_dim: 768
+
+# `max_slides` is a CAP AND NOT A DESCRIPTION, which this file used to get
+# backwards by calling a biopsy "1-3 slides". Counted on labels.csv against
+# compiled/embeddings/slides.csv on 2026-08-11, a biopsy holds:
+#
+#   1 slide   214      4 slides    9      7 slides   1
+#   2 slides   52      5 slides    1     12 slides   2
+#   3 slides   14      6 slides    2     13 slides   1
+#
+# So the cap truncates 7 of 296 biopsies, one of them from 13 slides to 4.
+# Small, but it is a silent drop rather than a property of the tissue, and any
+# sentence in the paper describing a biopsy as at most four slides is wrong.
+max_slides: 4
+
+# ---- weights --------------------------------------------------------------
+#
+# Where the fitted students are written, resolved like `outdir`. One file per
+# (arm, representation, seed), and they are different models -- `student_distil`
+# on tiles at seed 202 is not `student_distil` on slides at seed 202. How many
+# that is follows from `seeds` above and is not written here, for the reason
+# eval_image's docstring gives: a count in a comment goes stale on the next
+# edit of the list it counts.
+#
+# Null means do not save. It is a path rather than null by default because
+# until 2026-08-11 nothing but the teacher saved anything, so redrawing a
+# figure for the arm the paper reports meant refitting it on a GPU.
+save_to: output/checkpoints
+
+# ---- one row set ----------------------------------------------------------
+#
+# OFF SINCE 2026-08-13, because the morphometry rows are cut from the
+# paper. This flag intersects the scoring set with morphometry coverage, and
+# morphometry was the only modality that bound it: imaging reaches every
+# biopsy, and clinical needs no block at all. With the morphometry arms out of
+# the table, the intersection buys a comparability that the remaining arms
+# already have, and costs the frozen validation split three biopsies.
+#
+# What it means to turn it off: every arm scores on every row it can read, so
+# the tissue, clinical and KFRE rows all sit on the full validation split and
+# remain one comparison. The morphometry arms, which still run, sit on their
+# own smaller coverage and DO NOT BELONG BESIDE THEM -- that is the condition
+# under which this flag is safe to leave off, and it is the reason it was on.
+#
+# It restricted SCORING only. The fit always saw every development biopsy an
+# arm can read, so turning it off does not move any arm's training set.
+common_rows: false
+
+# ---- the G3a+ sensitivity cohort ------------------------------------------
+#
+# Passed straight through to `eval_image.rows`, which this module delegates to,
+# so it restricts the distilled and direct students and the teacher_applied row
+# beside them in one place. Both splits -- it is a cohort restriction and not a
+# scoring one. See configs/image/config.yaml and dataloader.g3_rows.
+g3_only: false

@@ -1,0 +1,79 @@
+# Defaults for evaluate/eval_teacher.py -- step 4.5, the EHR history teacher.
+# Override any of them as `key=value`; an unknown key is an error.
+
+outdir: output
+
+# ---- which tensors --------------------------------------------------------
+#
+# Built separately by `build-history`, because that step reads 19.8M encounter
+# rows and every arm here shares its output. `history` names a file directly;
+# leaving it null builds the default name from window and max_visits.
+history: null
+window: 365
+max_visits: 32
+
+# ---- the arm --------------------------------------------------------------
+#
+# history      the full attention encoder over every visit
+# last_visit   only the visit nearest the anchor -- what a KFRE reads. If this
+#              ties `history`, the trajectory adds nothing over the snapshot.
+# static_only  age, sex, site. If this is close, the model found base rates.
+#
+# The two controls are not optional extras: "the history helped" is a claim,
+# and these are what turn it into a measurement.
+arm: history
+
+width: 128
+dropout: 0.2
+
+# Depth of the hazard head that turns the pooled patient vector plus the
+# statics into ten bin hazards. 1 is the single `Linear(width + n_static, 10)`
+# every published row was fitted with; 2 inserts a `Linear` of the same width
+# and a ReLU in front of it -- the same key, and the same shape of change, as
+# configs/student carries, because the two are compared and a capacity change
+# on one side only is a confound.
+#
+# ONE OFF, 2026-08-13, alongside the student's. It defaults to 1 so
+# that running the stage without asking rebuilds the published teacher.
+#
+# A DEEP TEACHER IS NOT A RESCORING. Every distilled arm regresses on THIS
+# model's risk, so changing this refits nothing by itself and invalidates
+# everything downstream of it: run it into an outdir and a save_to of its own,
+# and refit the students against the checkpoint it writes.
+head_depth: 1
+
+# ---- training -------------------------------------------------------------
+#
+# Minibatched by patient, which is what the 4.1 discrete-time head was chosen
+# FOR: the loss decomposes over samples, so a batch is that many patients'
+# worth of gradient rather than a stand-in for a global risk set.
+lr: 0.001
+weight_decay: 0.0001
+batch_size: 512
+epochs: 60
+
+# Early stopping watches an inner split carved from the TRAINING rows, never
+# the validation split. Watching the training loss is what broke 4.4: it fell
+# to 0.0037 while the model memorised every bag and the criterion never fired.
+inner_fraction: 0.2
+patience: 8
+min_delta: 0.00002
+
+# ---- the split ------------------------------------------------------------
+#
+# 70/30 within site, stratified on event -- the same rule eval_kfre uses, for
+# the same reasons. At 119,171 patients and ~14,900 events the validation side
+# carries ~4,500 events, so a single split is already well determined; the
+# extra seeds measure split-to-split stability, and are NOT a cross-validation
+# interval. The printed summary says so.
+val_fraction: 0.3
+seeds: "101,202,303"
+
+# Where to write the trained weights, for the student to distil from. Null
+# means do not save.
+#
+# It defaults to a path rather than to null as of 2026-08-11: every arm in the
+# repo now saves what it fitted, so that re-scoring an arm is a reload rather
+# than a GPU retrain. A sweep therefore writes one checkpoint per (arm,
+# window, seed), which is what the filename carries.
+save_to: output/checkpoints

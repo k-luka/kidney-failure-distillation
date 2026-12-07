@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spie"
+version = "0.1.0"
+description = "Kidney-failure risk from biopsy histology, beside KFRE"
+requires-python = ">=3.12"
+dependencies = [
+    "flax",
+    "grain",
+    "jax",
+    "jaxtyping",
+    "numpy",
+    "omegaconf",
+    "optax",
+    "pandas",
+]
+
+# torch is imported only inside data/dataloader.py and data/convert.py, to read
+# the .pt embeddings, and array_record only inside convert.py to write the tile
+# records. A run reading the converted record set needs neither.
+[project.optional-dependencies]
+slides = ["torch", "array_record"]
+
+# matplotlib and scipy are imported only inside evaluate/figures.py, which draws
+# the paper figures from prediction files the eval runs already wrote. A run
+# that only needs numbers does not need either.
+figures = ["matplotlib", "scipy"]
+
+# openpyxl is never imported by name here: pandas reaches for it the moment
+# `read_excel` opens an .xlsx, which convert_pathology does ~1,700 times and
+# nothing else does at all. It is listed because its absence surfaces as a
+# pandas ImportError halfway into a stage rather than as a missing dependency.
+pathology = ["openpyxl"]
+
+[project.scripts]
+build-cohort = "spie.data.build_cohort:main"
+convert-embeddings = "spie.data.convert:main"
+convert-pathology = "spie.data.convert_pathology:main"
+convert-structured = "spie.data.convert_structured:main"
+build-history = "spie.data.history:main"
+rotate-holdout = "spie.data.rotate_holdout:main"
+pool-rotation = "spie.evaluate.pool_rotation:main"
+eval-kfre = "spie.evaluate.eval_kfre:main"
+eval-mlp = "spie.evaluate.eval_mlp:main"
+calibration = "spie.evaluate.calibration:main"
+competing-death = "spie.evaluate.competing_death:main"
+eval-tabular = "spie.evaluate.eval_tabular:main"
+eval-image = "spie.evaluate.eval_image:main"
+eval-teacher = "spie.evaluate.eval_teacher:main"
+eval-student = "spie.evaluate.eval_student:main"
+make-figures = "spie.evaluate.figures:main"
+
+# Install editable: configs/ and data/labels.csv sit beside the package, not
+# inside it, and spie/config.py finds them by walking up from __file__.
+[tool.setuptools.packages.find]
+include = ["spie*"]

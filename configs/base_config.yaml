@@ -1,0 +1,243 @@
+year_days: 365.25
+
+data:
+  env_var: SPIE_DATA
+  roots:
+    - /path/to/SPIE_DATA
+  extract: structured/uf_data_extracted.csv
+  manifest: embeddings/gigapath/uf/slide_manifest.csv
+
+  # written by spie.data.convert, and the only embeddings the dataloader reads.
+  # The per-scan .pt trees below are the converter's input, nothing else's.
+  records: compiled/embeddings
+
+  # written by spie.data.convert_structured: the EHR extracts cut down to the
+  # imaged cohort. The extracts themselves are hospital-wide OMOP dumps.
+  # This is the OUTPUT prefix -- convert-structured writes
+  # `<structured_records>_<window>d`. To READ one, use structured_builds below.
+  structured_records: compiled/structured
+
+  # The compiled structured builds that already exist, by covariate window.
+  #
+  # Every window is named so that a sensitivity run is a config key
+  # rather than a path edit, and the superseded builds are named so that
+  # reading one deliberately stays possible while reading one by accident does
+  # not. That distinction is not hypothetical: on 2026-08-09 a path derived as
+  # `compiled/structured_<window>d` silently read the pre-re-extraction build,
+  # which has an identical schema and a different answer, and nothing about the
+  # run looked wrong.
+  #
+  # `current` is the 2026-08-08 re-extraction -- creatinine-gated eligibility,
+  # derived CKD-EPI 2021 in staging, both sites. `superseded` is the
+  # 2026-08-07 build it replaced, kept because the stage 2 comparison is
+  # against it.
+  #
+  # "0" means the lab was drawn on the anchor date itself, with no
+  # carry-forward at all. It is the floor of the staleness sensitivity run and
+  # it is not free -- all 128,904 rows are present at every window, but how
+  # many can be SCORED collapses, because every covariate has to land inside
+  # the window:
+  #
+  # TWO counts, because both get quoted and they are not the same row set.
+  # "whole table" is every row in KFRE_refit.csv; "eligible" is after the three
+  # exclusions `load_refit` applies -- prevalent KRT, the imaged cohort, and
+  # negative follow-up -- and is therefore the number a fit actually sees.
+  #
+  #            whole table          eligible
+  #          KFRE-4   KFRE-8    KFRE-4   KFRE-8
+  #   365 d  24,799   10,024    24,050    9,376
+  #    90 d  12,750    3,916    12,408    3,654
+  #     0 d   9,788    2,241     9,632    2,158
+  #
+  # Measured 2026-08-10 directly off the three builds, after the same figure
+  # was quoted at two different values in two places. Say which column you mean.
+  #
+  # Built 2026-08-09. There is no superseded twin at 0 d because no 0-day
+  # pre-re-extraction build was ever made, so nothing exists to confuse it
+  # with.
+  structured_builds:
+    current:
+      "365": compiled/structured_reextract_365d
+      "90": compiled/structured_reextract_90d
+      # 0 = the lab must be drawn ON the anchor date, no carry-forward at all.
+      # It costs no patients and a great many complete covariate rows; the
+      # table above counts them.
+
+      "0": compiled/structured_reextract_0d
+    superseded:
+      "365": compiled/structured_365d
+      "90": compiled/structured_90d
+
+  # The two extraction runs packaged their output differently: uf wrote a slide
+  # file and a tiles file per scan, iu wrote one file holding both. Naming the
+  # two directories per site -- equal for iu -- is what lets the converter read
+  # either without a branch per site.
+  sources:
+    uf:
+      manifest: embeddings/gigapath/uf/slide_manifest.csv
+      slides: embeddings/gigapath/uf/slide
+      tiles: embeddings/gigapath/uf/tiles
+      extract: structured/uf_data_extracted.csv
+    iu:
+      manifest: embeddings/gigapath/iu/manifest.csv
+      slides: embeddings/gigapath/iu/bundled
+      tiles: embeddings/gigapath/iu/bundled
+      extract: structured/iu_data_extracted.csv
+
+  # per-object morphometry, written by spie.data.convert_pathology.
+  #
+  # BOTH SITES SHIP THE SAME WORKBOOK. One xlsx per structure per slide, five
+  # sheets -- Distance Transform, Color, Texture, Morphological, Bounding Boxes
+  # -- and measured on 2026-08-12 the sheet names and every column name are
+  # identical between uf and iu. So there is one reader and no per-site schema,
+  # and `sheets` below is the whole feature vocabulary for both.
+  #
+  # THE PATHS ARE ABSOLUTE AND POINT AT THE DELIVERY, not under data.roots. What
+  # used to be read was `<data root>/pathology_features/`, a hand-populated
+  # copy that no script in this repo produces: uf there is a flat 77-column csv
+  # per slide carrying `ASM *` and `Object Eccentricity`, which these workbooks
+  # do not have, and missing `Nuclei Number`, the aspect ratios and `Mean
+  # Nuclear Area`, which they do. It is a different extractor run, not a
+  # flattening, and the two are not interchangeable.
+  pathology:
+    # A NEW DIRECTORY, so that `compiled/pathology` -- the table every number
+    # in the paper was computed from up to 2026-08-12 -- survives to be diffed
+    # against this one. Same rule the structured builds follow above: a
+    # superseded build stays readable deliberately and unreadable by accident.
+    # These two tables have DIFFERENT COLUMNS and a different width, so nothing
+    # can read one thinking it is the other, but the old numbers are only
+    # reproducible while the input they came from is still on disk.
+    records: compiled/pathology_delivery_0803
+
+    # The five sheets and what each contributes as FEATURES -- its width less
+    # the `compartment_ids` key and less the unnamed pandas index the extractor
+    # wrote into every sheet. 27 + 15 = 42 is the arm; + 18 + 12 = 72 is all of
+    # it bar the bounding boxes. Bounding boxes are where the object sits on
+    # the slide and are not a measurement of it, so they are never a feature.
+    #
+    # THE COUNTS ARE CHECKED AGAINST EVERY WORKBOOK, not documentation. On disk
+    # each of these sheets is two columns wider than its count: `Unnamed: 0`,
+    # which is a per-object row number the extractor exported by accident, and
+    # the key. Carrying the row number through would have put four copies of an
+    # object's position in the file into the feature matrix, one per family,
+    # under a name no one would look at twice. A sheet whose width stops
+    # matching is a different extractor vintage and aborts the run.
+    sheets:
+      dt: Distance Transform Features
+      morph: Morphological Features
+      color: Color Features
+      texture: Texture Features
+    features:
+      dt: 27
+      morph: 15
+      color: 18
+      texture: 12
+    key: compartment_ids
+    excluded_sheet: Bounding Boxes
+
+    # WHICH STRUCTURES ARE FEATURES. Not an arm's choice, unlike
+    # `morphometry_sheets`, because this one moves the shared denominator: a
+    # patient with glomeruli and no tubules stops being scoreable the moment
+    # tubules become features, `common_rows` shrinks, and every row of the
+    # table -- tissue arms and kfre included -- has to be rescored on the
+    # smaller population. Measured on 2026-08-12, on the 296 biopsies:
+    #
+    #   gloms only            276    gloms + arteries      265
+    #   all four structures   260
+    #
+    # The converter still COMPILES every tree declared below whether it is
+    # listed here or not, so adding one costs a rerun of the arms and not a
+    # re-read of 1,700 workbooks. Everything compiled and not listed here is
+    # dropped by the readers, and `morph_covered` is what stops an unlisted
+    # structure from making a patient look covered.
+    structures:
+      - non_globally_sclerotic_glomeruli
+
+    # STRUCTURE IS DECLARED BY (tree, filename), never inferred from the
+    # filename alone, and the uf delivery is why. Every one of the 237 files in
+    # `sclerotic_gloms/` is named `arteriesarterioles_Features.xlsx`, and its
+    # contents are the arteries result -- cell for cell identical to
+    # `arteries_arterioles/` on 25 of 25 slides checked (2026-08-12). A reader
+    # keying on the filename would have silently loaded arteries twice; one
+    # keying on the tree would have loaded arteries AS sclerotic glomeruli.
+    # Neither is recoverable after the fact, so both halves must match a
+    # declaration and an unlisted file is an error.
+    #
+    # uf therefore has NO globally sclerotic glomerular features until that tree
+    # is re-exported, which is why it is absent below and why `pct_gs` is not a
+    # feature yet.
+    uf:
+      root: /path/to/uf/pathology_features
+      # tree -> {filename: structure}. Depth to a slide directory is 3.
+      depth: 3
+      trees:
+        gloms:
+          non_globally_sclerotic_glomeruli_Features.xlsx: non_globally_sclerotic_glomeruli
+        arteries_arterioles:
+          arteriesarterioles_Features.xlsx: arteries_arterioles
+        tubules:
+          tubules_Features.xlsx: tubules
+    iu:
+      root: /path/to/iu/pathology_features
+      depth: 2
+      # The QC'd trees, not the raw ones: `Glomerulus` holds 1,016 workbooks and
+      # `Glomerulus_QC'd` 475, and the QC'd set is the one a pathologist passed.
+      trees:
+        Glomerulus_QC'd:
+          non_globally_sclerotic_glomeruli_tuft_Features.xlsx: non_globally_sclerotic_glomeruli
+          globally_sclerotic_glomeruli_Features.xlsx: globally_sclerotic_glomeruli
+        Arteries_QC'd:
+          arteriesarterioles_Features.xlsx: arteries_arterioles
+        Arteries_Tubules:
+          tubules_Features.xlsx: tubules
+
+      # DECLARED AND DELIBERATELY NOT READ. `Arteries_Tubules/` holds 603
+      # `arteries_arterioles_Features.xlsx` beside its 599 tubules files -- the
+      # RAW arteries, against the 257 QC'd ones in `Arteries_QC'd/`, and note
+      # the two trees spell the filename differently. Reading both would pool a
+      # pathologist-passed set with the set it was drawn from, so every iu
+      # patient's arteries would be counted about twice and the count-weighted
+      # aggregate would move without anything looking wrong. Arteries come from
+      # the QC'd tree only.
+      ignored:
+        Arteries_Tubules:
+          - arteries_arterioles_Features.xlsx
+
+    # Not read by anything yet, listed so that "what else was delivered" is a
+    # question the config answers rather than a filesystem walk: iu also has
+    # Hyalinosis (249 workbooks), Bowman_Capsule (137 per-patient csv),
+    # IFTA_percentage_all_tissue (546 csv, a real IFTA measurement rather than
+    # a tubule-fraction proxy) and Intima.
+
+cohort:
+  seed: 42
+  # How far before the index a covariate may have been measured. Look-back only,
+  # never forward: a lab drawn after the index is not available when the
+  # prediction is made. 365 was chosen over 90 on measurement, not preference --
+  # it roughly doubles every KFRE arm, and the rows it admits have event rates
+  # within a point or two of the rows already there, so it recruits the same
+  # population measured less recently rather than a different one.
+  #
+  # Read by both `convert-structured` (anchor-indexed) and `build_cohort`
+  # (biopsy-indexed). Changing it changes `labels.csv` and therefore the split
+  # fingerprint `build_cohort` prints -- which is the intended alarm, not a bug.
+  lab_window_days: 365
+  val_fraction: 0.25
+  # What counts as the patient failing. DECIDED 2026-08-08: dialysis or
+  # transplant, the same two legs convert_structured uses for the refits.
+  #
+  # The eGFR leg (KIDNEY_FAILURE_BY_EGFR, a confirmed G5) is deliberately NOT
+  # here. eGFR is one of KFRE's four predictors, so an endpoint partly defined
+  # by eGFR crossing a threshold is partly predicting itself -- and the imaged
+  # cohort has to be scored on the same event as KFRE or the comparison the
+  # whole paper rests on is between two different questions.
+  endpoint_legs: [KIDNEY_TRANSPLANT_STATUS, DIALYSIS_DEPENDENCE_STATUS]
+  labs: [EGFR, EGFR_EPI, uACR, Albumin_Serum, Phosphate_Serum, Calcium_Serum,
+         Bicarbonate_Serum]
+
+  kfre4: [age, sex, egfr, uacr]
+  kfre8: [age, sex, egfr, uacr, Albumin_Serum, Phosphate_Serum, Calcium_Serum,
+          Bicarbonate_Serum]
+
+train:
+  seed: 42

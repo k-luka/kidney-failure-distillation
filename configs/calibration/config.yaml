@@ -1,0 +1,12 @@
+# Defaults for evaluate/calibration.py. Override any of them on the command
+# line as `key=value`; an unknown key is an error, not a silent no-op.
+#
+# Reads the prediction files eval-kfre and eval-mlp already wrote and refits
+# nothing, so running this is not a look at the validation patients -- it is a
+# second reading of numbers that were already produced.
+
+outdir: output
+
+# which split's prediction files to score. `development` rows are in-sample and
+# are a diagnostic; only `validation` goes on a table.
+split: validation

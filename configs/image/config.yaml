@@ -1,0 +1,99 @@
+# Defaults for evaluate/eval_image.py -- step 4.4, the direct-supervision
+# imaging baseline. Override as `key=value`; an unknown key is an error.
+
+outdir: output
+
+# abmil is the arm; mean is its control. Both share the encoder and the head,
+# so a difference between them is the pooling and nothing else -- which is what
+# makes "attention pooling helped" a measurement rather than a description.
+arms: [abmil, mean]
+
+# GigaPath tile embeddings are 1536-wide (spie.data.convert writes them).
+tile_dim: 1536
+width: 64
+dropout: 0.25
+
+# ---- the fit --------------------------------------------------------------
+#
+# Minibatched by patient, which is what step 4.1 chose the discrete-time head
+# for: its loss is decomposable over samples, so eight bags is eight patients'
+# worth of gradient. A Cox partial likelihood would be estimating a global risk
+# set from those eight.
+batch_size: 8
+eval_batch: 8
+epochs: 60
+lr: 3e-4
+weight_decay: 1e-2
+
+# Tiles sampled per bag while FITTING. Not applied when scoring: subsampling is
+# regularisation rather than data, and a score over a
+# random subsample is not reproducible either.
+max_tiles: 512
+
+# Early stopping watches an INNER split carved out of the training rows,
+# stratified on event. The first version watched the TRAINING loss and the run
+# showed why that is useless: loss fell to 0.0037, development AUC hit 1.000 at
+# both horizons, the criterion never fired and the model memorised all 220
+# bags. A training loss on a net with more parameters than patients decreases
+# monotonically and carries no information about when to stop.
+#
+# The frozen validation split is still never touched. There is one held-out set
+# and it is spent once.
+inner_fraction: 0.2
+patience: 12
+min_delta: 1e-4
+
+# ---- seeds ----------------------------------------------------------------
+#
+# THE SAME LIST configs/naive and configs/student carry. This file fitted once
+# at 42 while the student arms fitted at 101/202/303, and rows from both went
+# into one table. The held-out set does not move with it -- that is drawn once
+# at `cohort.seed` and frozen into data/labels.csv -- so the mismatch cost
+# precision rather than validity. One fit per seed, and the reported row is
+# their mean.
+#
+# TEN SEEDS as of 2026-08-12, and THE SAME TEN the other two carry. The reason
+# for the count, and for the fact that it does not vary by representation, is
+# written out in configs/naive/config.yaml: the sds that used to justify giving
+# morphometry twenty and the tissue arms three were each computed from three
+# draws, and at two degrees of freedom they overlap. Ten is where an sd stops
+# being a guess (its 95% interval is 0.69x-1.83x, against 0.52x-6.3x at three).
+seeds: "101,202,303,404,505,606,707,808,909,1010"
+verbose: true
+
+# ---- weights --------------------------------------------------------------
+#
+# Where the fitted arms are written, resolved like `outdir`. One file per
+# (arm, seed). Null means do not save.
+save_to: output/checkpoints
+
+# ---- one row set ----------------------------------------------------------
+#
+# As in configs/student, and off since 2026-08-13 for the reason given there:
+# morphometry is the only modality that binds this intersection, and its arms
+# are cut from the paper. Note this is a different restriction from the
+# `validation_common` block in the metrics table, which is the subset KFRE can
+# score at all.
+common_rows: false
+
+# ---- the G3a+ sensitivity cohort ------------------------------------------
+#
+# Restrict every split to biopsies with a DEMONSTRATED eGFR below 60 at the
+# biopsy -- the population KFRE was derived for, so that the comparison against
+# it is inside its derivation domain for once. Both splits, unlike common_rows
+# above: this changes the cohort, so the arms are refitted on it as well as
+# rescored, and the frozen split is filtered rather than redrawn.
+#
+# It costs 105 of 296 biopsies and 11 of 97 events -- the patients who are not
+# G3a+ overwhelmingly do not fail. Held out, it costs 13 biopsies and NO
+# events, so every C-index under it is expected to be lower than its
+# counterpart in the main table: the 13 rows removed are easy negatives every
+# arm already ranked correctly, and removing them removes concordant pairs and
+# nothing else. That is a harder cohort, not a worse model.
+#
+# Off by default and it must stay off for the main table. 56 of the 296
+# biopsies carry no eGFR at all, so a rule keyed on demonstrated G3a+ removes
+# them by construction -- and those are 56 of the 140 biopsies with no
+# computable KFRE-4, which is the coverage gap the study is about. See
+# dataloader.g3_rows.
+g3_only: false

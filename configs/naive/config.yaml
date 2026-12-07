@@ -1,0 +1,176 @@
+# Defaults for evaluate/eval_mlp.py. Override any of them on the command line
+# as `key=value`; an unknown key is an error, not a silent no-op.
+#
+# name is a FILE prefix, not the arm: the arm is its feature set, and the
+# torch-era predictions FINDINGS cites were written under `jax`. Anything
+# written here must not land on those names.
+
+name: mlp
+outdir: output
+
+# ---- what goes in ---------------------------------------------------------
+#
+# Any non-empty subset of (image, pathology_features, clinical), joined with
+# "_", so there are seven arms. `site` picks the cohort: uf, iu, or both.
+#
+# Each arm is fitted and scored on every row it can read. That is
+# `common_rows: false`, off since 2026-08-13 because the morphometry
+# arms are cut from the paper and morphometry was the only modality binding the
+# intersection -- see configs/student for the argument. The consequence is the
+# one that flag's default was guarding against: THE ARMS ARE NO LONGER ALL ON
+# ONE POPULATION. Clinical and the tissue arms sit on the full split; a
+# pathology_features arm sits on its own coverage. Do not put those beside each
+# other in a table.
+features: image
+site: both
+
+# ---- which morphometry ----------------------------------------------------
+#
+# Ignored unless `features` includes pathology_features. The delivered workbook
+# has five sheets and each one is a feature family; this names the families the
+# arm reads, and the arm's input width follows from it -- five statistics per
+# column per structure, plus that structure's object count.
+#
+#   dt,morph                    42 features -> 211 columns on one structure
+#   dt,morph,color,texture      72 features -> 361 columns, everything bar the
+#                                              bounding boxes
+#
+# Bounding boxes are not selectable: they are where an object sits on the
+# slide, not a measurement of it.
+#
+# A run at a different width needs its own `name`, or it overwrites the arm it
+# is being compared against.
+morphometry_sheets: dt,morph
+
+common_rows: false
+dev_only: false      # true: do not score or write validation, spends no look
+
+# the model, and the fit. Both are fixed before the run and are not adjusted
+# after seeing a validation number: there is no held-out set left to pay for it.
+width: 64
+epochs: 200
+lr: 1e-3
+weight_decay: 1e-1
+
+# ---- the objective --------------------------------------------------------
+#
+# hazard: the step 4.1 discrete-time logistic hazard head -- one conditional
+#         hazard logit per half-year bin to five years, masked BCE over the
+#         bins each patient's follow-up determines. THIS IS THE DEFAULT AND
+#         THE ONLY ONE THAT BELONGS IN A TABLE WITH THE OTHER ARMS. 4.1 fixes
+#         one head across every arm precisely so that morphometry, slide
+#         embeddings and the EHR are comparable; an arm on a different
+#         objective is not on the same axis as Table 6 or Table 7.
+# bce:    the pre-4.1 two-horizon head -- one logit for 2 y and one for 5 y,
+#         trained against the 0/1 status of whoever's status at that horizon is
+#         known, everyone censored earlier dropped from the loss. Kept
+#         reachable so the Aug-7 numbers can be reproduced, not because a new
+#         run should use it.
+# cox:    a single risk score under the partial likelihood eval-kfre fits,
+#         converted to absolute risk by a Breslow baseline. Also legacy.
+#
+# A non-hazard run needs its own `name`, or it overwrites the hazard files.
+loss: hazard
+
+# ---- the target -----------------------------------------------------------
+#
+# Null is direct supervision: the arm is fitted on the KRT outcome, which is
+# what every naive baseline row in the table is. Set `teacher` to a checkpoint
+# written by `eval-teacher save_to=...` and the objective becomes
+#
+#     alpha * outcome + (1 - alpha) * distillation
+#
+# against the teacher's 2- and 5-year risk -- row S1, the morphometry
+# counterpart of the two distilled tissue rows. `imaged_history` is the build
+# the teacher is applied to and must be the IMAGED one, anchored at the biopsy
+# date rather than at the G3 anchor; `teacher_targets` refuses a non-imaged
+# build, because those are the rows the teacher trained on.
+#
+# alpha is 0.3 to match configs/student/config.yaml exactly. The comparison the
+# table makes is between distilled morphometry and distilled tissue, so a
+# different blend here would confound the input with the objective -- which is
+# the one thing the row exists to separate. Change it in both files or in
+# neither.
+#
+# A distilled run needs its own `name`, or it overwrites the direct arm it is
+# being compared against.
+teacher: null
+imaged_history: null
+window: 365
+alpha: 0.3
+
+# ---- early stopping -------------------------------------------------------
+#
+# Watches an INNER split carved out of the DEVELOPMENT rows, stratified on
+# event, with the weights restored from its best epoch. What happens without
+# one was measured: training loss to 0.0037, development AUC 1.000 at
+# both horizons, the criterion never firing, and the model memorising every
+# bag -- validation C 0.677 and calibration slope 0.30, against 0.709 and 0.84
+# once an inner split was carved. A training loss on a net with more parameters
+# than patients falls monotonically and says nothing about when to stop.
+#
+# The frozen validation split is not touched. There is one held-out set, it is
+# spent once, and an arm stopped on the number it is then reported against has
+# nothing left to pay for the choice.
+inner_fraction: 0.2
+patience: 25
+min_delta: 1e-4
+
+# ---- seeds ----------------------------------------------------------------
+#
+# THE SAME LIST configs/student and configs/image carry, and that is the whole
+# point of it. This arm used to fit once at 42 while the student arms fitted at
+# 101/202/303, and both sets of rows went into one table -- so the paper's
+# central negative result, morphometry gains 0.007 from distillation, was one
+# draw of training noise while the +0.135 and +0.171 it is contrasted against
+# were means of three. Not a validity problem, because the held-out set is
+# drawn once at `cohort.seed` and frozen into data/labels.csv, which every arm
+# reads and none redraws. A precision problem, and it was worst under the
+# sentence the title rests on.
+#
+# One fit per seed, one metrics row per fit, and the REPORTED number is their
+# mean -- printed as such by eval_mlp so it cannot be transcribed by accident.
+#
+# `cohort.seed: 42` in base_config.yaml is a different thing and stays where it
+# is: it draws the development/validation split, once, and moving it would
+# invalidate every number in the paper rather than merely re-noise one.
+#
+# TEN SEEDS as of 2026-08-12, and ten because of what a small sd can be trusted
+# to say rather than as a compromise. The list was three, then twenty, and the
+# argument for twenty was that morphometry's distilled-minus-direct fit sd was
+# 0.068 against the tissue arms' 0.010 and 0.014, so only morphometry needed
+# more. THAT ARGUMENT DOES NOT HOLD: all three of those sds are computed from
+# three draws, and a three-draw sd carries a 95% interval running about 0.52x
+# to 6.3x its estimate. 0.010 reaches 0.063 and 0.068 reaches 0.035, so those
+# arms are not separable on fit noise by anything measured. A seven-fold ratio
+# read off two degrees of freedom is not a reason to fit one arm harder than
+# another, and `test_the_configs_carry_one_seed_set_on_the_biopsy_side` exists
+# to stop exactly that.
+#
+# So: the same count everywhere, and the count is where a draw-count stops
+# being useless. The 95% interval on an sd is 0.52x-6.3x at 3 draws, 0.69x-1.83x
+# at 10, and 0.76x-1.46x at 20. Ten is where the sd becomes a measurement; the
+# second ten sharpens a number that is already good enough to act on, and costs
+# about four hours of L4 walltime across the four fitting stages.
+seeds: "101,202,303,404,505,606,707,808,909,1010"
+verbose: true
+
+# ---- weights --------------------------------------------------------------
+#
+# Where the fitted arm is written, resolved like `outdir`. One file per
+# (features, site, loss, seed). Null means do not save.
+#
+# The block standardisers are NOT in the file: `dataloader.load` fits them on
+# the development rows of the committed split every time it is called, so the
+# checkpoint records the arguments and a loader re-derives them exactly. See
+# spie/models/checkpoint.py.
+save_to: output/checkpoints
+
+# ---- the G3a+ sensitivity cohort ------------------------------------------
+#
+# Restrict both splits to biopsies with a demonstrated eGFR below 60, and
+# intersect with `common_rows` rather than replacing it, so that the shared
+# denominator keeps meaning the morphometry-carrying subset of whatever cohort
+# is being scored. This is the flag S1 and the two direct naive arms take for
+# the sensitivity table. See configs/image/config.yaml and dataloader.g3_rows.
+g3_only: false

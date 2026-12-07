@@ -1,0 +1,18 @@
+# Defaults for evaluate/figures.py. Override any of them on the command line
+# as `key=value`; an unknown key is an error, not a silent no-op.
+#
+# Reads the prediction files eval-kfre and eval-mlp already wrote and recomputes
+# nothing, so a figure and the table it sits beside cannot disagree.
+
+outdir: output/figures
+
+# the arm every figure is drawn against, and the arms drawn against it. Both
+# are prediction-file names -- `output/predictions_validation_<name>.csv` --
+# so any arm can be compared to any other without a code change. The default
+# is the paper's comparison: the tile student against published KFRE-4.
+reference: kfre4
+arms: [student_distil_tiles]
+
+# png to look at, pdf to put in the paper. Anything matplotlib can write is
+# accepted; the extension is the only thing that changes.
+format: png

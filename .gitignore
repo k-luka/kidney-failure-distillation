@@ -1,0 +1,33 @@
+__pycache__/
+*.pyc
+*.ckpt
+*.pt
+.DS_Store
+shared/eval_log.jsonl
+*.egg-info/
+.eggs/
+build/
+dist/
+uv.lock
+
+# NOTHING A RUN WRITES IS COMMITTED. `output/` is where every stage puts its
+# metrics, checkpoints, prediction files and logs, and the whole directory is
+# ignored rather than filtered file by file.
+#
+# It used to be tracked, with a per-pattern rule deciding which files were
+# committed and which were not, and that rule was load-bearing in two
+# directions at once. It kept out the bkey-bearing files -- `eval_student`
+# writes one row per (arm, seed, biopsy) carrying `bkey`, `time_days` and
+# `event`, and a bkey is an MRN with a biopsy date attached -- but only for
+# the patterns someone had remembered to list, so the G3a+ stage's checkpoints
+# and the rotation's fold directories each sat unignored until they were
+# noticed. And a TRACKED `output/` rides along in `git archive`, so a staged
+# run started with a previous run's files already in the directory it was
+# about to write, and "the file exists" stopped meaning "this run wrote it".
+#
+# One rule, in one direction: a run writes here, git does not look.
+output/
+
+# Local smoke-test fixtures and working files. These have carried real
+# patient_ids, biopsy dates and follow-up times.
+.scratch/

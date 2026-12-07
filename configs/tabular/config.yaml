@@ -1,0 +1,60 @@
+# Defaults for evaluate/eval_tabular.py -- step 4.3, the tabular baselines on
+# morphometry. Override any of them as `key=value`; an unknown key is an error.
+
+outdir: output
+
+# ---- which morphometry ----------------------------------------------------
+#
+# THE SAME VALUE configs/naive carries, and for the same reason the seed lists
+# match: the forest and the MLP go into one table, and an arm reading 42
+# features beside an arm reading 72 is not a comparison of models.
+#
+#   dt,morph                    42 features
+#   dt,morph,color,texture      72, everything bar the bounding boxes
+morphometry_sheets: dt,morph
+
+# ---- the forest -----------------------------------------------------------
+#
+# Ishwaran's defaults, and DELIBERATELY NOT TUNED. mtry is sqrt(p) inside the
+# model. With 66 development events a hyperparameter search
+# would be fitting fold noise and the winner would carry no held-out meaning,
+# so the forest is reported as specified rather than as selected.
+n_trees: 300
+min_leaf: 5
+max_depth: 8
+
+# ---- the Cox arm ----------------------------------------------------------
+#
+# Tuned, unlike the forest: a linear model at p >> n has no defensible untuned
+# penalty. Same procedure as the refit arms -- k-fold inside development,
+# validation never touched -- and since 2026-08-09 scored by the HELD-OUT
+# PARTIAL LIKELIHOOD rather than the C-index. A ridge shrinks all coefficients
+# by a common factor and a rank metric cannot see a common factor, which is why
+# this arm previously came back with no calibration slope at all. This arm is
+# where the defect was first recorded (4.3), so it is the one the change was
+# owed to.
+ridge: cv
+# Widened 2026-08-09: the first PLL-selected run picked 100, the old top of the
+# grid, which is not a selection -- it is the search hitting a wall. At 544
+# features on 66 events the optimum can be far higher, so the grid now runs to
+# 100,000 and `choose_ridge` warns whenever a winner still lands on the edge.
+ridge_grid: [0.001, 0.01, 0.1, 1.0, 10.0, 100.0, 1000.0, 10000.0, 100000.0]
+ridge_folds: 5
+
+steps: 500
+lr: 0.1
+seed: 42
+
+# `cv_trees`, `cv_ridge`, `cv_folds` and `cv_repeats` were here until
+# 2026-08-12. All four were parameters of a repeated cross-validation this file
+# ran unconditionally -- 5 folds x 20 repeats x 3 arms on every `naive` stage --
+# whose output went on no table. They were once called hyperparameter
+# selection and that was wrong: the selection is `ridge`,
+# `ridge_grid` and `ridge_folds` above, which fit the arm that IS reported.
+
+# ---- weights --------------------------------------------------------------
+#
+# Where the fitted Cox arm is written, resolved like `outdir`: coefficients,
+# standardiser and Breslow baseline, which is everything `apply_model` needs.
+# Null means do not save. The forest is not saved -- see `save_cox`.
+save_to: output/checkpoints
